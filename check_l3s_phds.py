@@ -172,22 +172,48 @@ def build_report(phds: list[dict], new_items: list[dict], undefined_items: list[
 
 
 def send_email(subject: str, body: str) -> None:
+    resend_key = os.environ.get("RESEND_API_KEY", "").strip()
+    to_raw = (os.environ.get("NOTIFY_TO", "") or os.environ.get("EMAIL_TO", "")).strip()
+    from_addr = (os.environ.get("NOTIFY_FROM", "") or os.environ.get("RESEND_FROM", "") or os.environ.get("SMTP_USER", "")).strip()
+    prefix = os.environ.get("SUBJECT_PREFIX", "").strip()
+    full_subject = f"{prefix} {subject}".strip() if prefix else subject
+    if not to_raw:
+        raise RuntimeError("Missing recipient. Set NOTIFY_TO (or EMAIL_TO).")
+    recipients = [x.strip() for x in to_raw.split(",") if x.strip()]
+
+    if resend_key:
+        # Resend API (same setup style as nouvelair-flight-notifier)
+        if not from_addr:
+            from_addr = "L3S PhD Notifier <onboarding@resend.dev>"
+        payload = json.dumps({
+            "from": from_addr,
+            "to": recipients,
+            "subject": full_subject,
+            "text": body,
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            "https://api.resend.com/emails",
+            data=payload,
+            headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=30) as r:
+            resp = r.read().decode("utf-8", "ignore")
+        log(f"Resend response: {resp[:200]}")
+        return
+
     host = os.environ.get("SMTP_HOST", "").strip()
     port = int(os.environ.get("SMTP_PORT", "587"))
     user = os.environ.get("SMTP_USER", "").strip()
     password = os.environ.get("SMTP_PASSWORD", "")
     starttls = os.environ.get("SMTP_STARTTLS", "true").lower() in {"1", "true", "yes"}
-    to_raw = os.environ.get("NOTIFY_TO", "").strip()
-    from_addr = os.environ.get("NOTIFY_FROM", "").strip() or user
-    prefix = os.environ.get("SUBJECT_PREFIX", "").strip()
 
-    if not host or not user or not password or not to_raw:
-        raise RuntimeError("Missing SMTP config. Set SMTP_HOST, SMTP_USER, SMTP_PASSWORD, NOTIFY_TO in .env")
+    if not host or not user or not password:
+        raise RuntimeError("Missing email config. Set RESEND_API_KEY or SMTP_HOST/SMTP_USER/SMTP_PASSWORD.")
 
-    recipients = [x.strip() for x in to_raw.split(",") if x.strip()]
     msg = EmailMessage()
-    msg["Subject"] = f"{prefix} {subject}".strip() if prefix else subject
-    msg["From"] = from_addr
+    msg["Subject"] = full_subject
+    msg["From"] = from_addr or user
     msg["To"] = ", ".join(recipients)
     msg.set_content(body)
 

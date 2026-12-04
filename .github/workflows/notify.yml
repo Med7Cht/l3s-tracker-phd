@@ -5,6 +5,11 @@ on:
     # 11:00 UTC = 12:00 in Tunisia (CET, UTC+1). Workflow starts then and sleeps randomly.
     - cron: "0 11 * * *"
   workflow_dispatch:
+    inputs:
+      send_report:
+        description: "Send a status email even if there is no new/undefined PhD"
+        type: boolean
+        default: true
   push:
     branches: [main, master]
 
@@ -39,13 +44,16 @@ jobs:
 
       - name: Run notifier
         env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_FROM: ${{ secrets.RESEND_FROM }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          NOTIFY_TO: ${{ secrets.NOTIFY_TO }}
+          NOTIFY_FROM: ${{ secrets.NOTIFY_FROM }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           SMTP_STARTTLS: ${{ secrets.SMTP_STARTTLS }}
-          NOTIFY_TO: ${{ secrets.NOTIFY_TO }}
-          NOTIFY_FROM: ${{ secrets.NOTIFY_FROM }}
           SUBJECT_PREFIX: ${{ secrets.SUBJECT_PREFIX }}
         shell: bash
         run: |

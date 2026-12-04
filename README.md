@@ -1,78 +1,43 @@
 # L3S PhD Notifier
 
-Checks [L3S internships](https://l3s.tn/internships) daily and emails you when:
-- a new **PhD** is added, or
-- any PhD has **PhD student: not defined** (empty `etudiants` in the API).
+Tracks [L3S internships](https://l3s.tn/internships) (PhD only) and emails a status report.
 
-It uses the public API: `https://l3s.tn/api/stages`.
+- Checks the public API: `https://l3s.tn/api/stages`
+- Detects **new available PhDs** (`niveau=phd`, `statut=available`)
+- Reports for each PhD: **status**, **student defined (Yes/No + name)**, **cotutelle (Yes/No)**, supervisors, URL
+- Runs on **GitHub Actions** (no PC needs to stay on), like `nouvelair-flight-notifier`
 
-## How it works
+## GitHub Actions setup (same pattern as nouvelair-flight-notifier)
 
-- `check_l3s_phds.py` fetches all stages, keeps PhDs (`niveau == "phd"`), and compares against `state/state.json`.
-- Notification triggers:
-  - a PhD ID not seen before (new PhD added)
-  - a PhD with no `etudiants` entry (student not defined)
-- "Student not defined" alerts are sent once per PhD until it becomes defined; if it becomes undefined again later, it alerts again.
+### 1) Add secret
+Repo: https://github.com/Med7Cht/l3s-tracker-phd
 
-## GitHub Actions (recommended)
+**Settings -> Secrets and variables -> Actions -> New repository secret**
 
-This repo includes `.github/workflows/notify.yml`.
+- `RESEND_API_KEY` = your Resend API key (`re_...`)
 
-- Runs daily at **11:00 UTC** (12:00 Tunisia time, UTC+1).
-- Applies a **random delay of 0-180 minutes** before checking, so the actual request lands randomly between **12:00 and 15:00** (Tunisia time).
-- Uses Actions cache to persist `state/` between runs.
+(Email recipient is already set to `mohamed.chtourouuu@gmail.com` in the workflow; you can override with `NOTIFY_TO`/`EMAIL_TO` secret.)
 
-### Required repository secrets
+### 2) Run
+**Actions -> L3S PhD notifier -> Run workflow** (sends a status email immediately).  
+Pushes to `main`/`master` also trigger a forced status email.
 
-Add these in GitHub: `Settings -> Secrets and variables -> Actions -> New repository secret`
+### 3) Schedule
+Workflow starts daily at **11:00 UTC** (12:00 Tunisia) and sleeps a **random 0-180 min** so the real check happens between **12:00-15:00 Tunisia time**.
 
-- `SMTP_HOST` (e.g. `smtp.gmail.com`)
-- `SMTP_PORT` (e.g. `587`)
-- `SMTP_USER`
-- `SMTP_PASSWORD` (Gmail App Password recommended)
-- `SMTP_STARTTLS` (`true`)
-- `NOTIFY_TO` (recipient email, comma-separated supported)
-- `NOTIFY_FROM` (optional, defaults to `SMTP_USER`)
-- `SUBJECT_PREFIX` (optional, e.g. `[L3S PhD Notifier]`)
-
-### First run
-
-After pushing and adding secrets:
-1. Run the workflow manually once (`Actions -> L3S PhD notifier -> Run workflow`) to create the initial state.
-2. After that it runs automatically on schedule.
-
-## Local run / Windows Task Scheduler
-
-You can also run it locally.
+## Local (optional)
 
 ```powershell
 Copy-Item .env.example .env
-notepad .env
+notepad .env   # set RESEND_API_KEY or SMTP_*
 python .\check_l3s_phds.py --init-state
 python .\check_l3s_phds.py --dry-run
-```
-
-Install a local daily randomized task (12:00 + random delay up to 180 min):
-```powershell
-.\install_schedule.ps1
-```
-
-Remove:
-```powershell
-.\uninstall_schedule.ps1
-```
-
-## Files
-
-- `check_l3s_phds.py` - main checker/notifier
-- `.github/workflows/notify.yml` - GitHub Actions scheduled notifier (randomized window)
-- `.github/workflows/ci.yml` - syntax/dry-run CI
-- `install_schedule.ps1` / `uninstall_schedule.ps1` - local Windows Task Scheduler setup
-- `.env.example` - config template
-- `state/state.json` - seen/notified state (local/cache)
-
-## Manual test
-
-```powershell
 python .\check_l3s_phds.py --force-notify
 ```
+
+Windows local scheduler (random 12:00-15:00): `.\install_schedule.ps1`
+
+## Files
+- `check_l3s_phds.py` - checker + email report
+- `.github/workflows/notify.yml` - scheduled/manual/push workflow
+- `state/` - local cache (gitignored); on Actions state is cached
