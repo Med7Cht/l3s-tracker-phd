@@ -60,15 +60,34 @@ def is_phd(item: dict) -> bool:
     return str(item.get("niveau", "")).lower() == "phd"
 
 
+def is_available(item: dict) -> bool:
+    return str(item.get("statut", "")).lower() == "available"
+
+
 def phd_student_defined(item: dict) -> bool:
-    # Treat as defined if there is any student entry with a name.
     return len(student_names(item)) > 0
+
+
+def is_cotutelle(item: dict) -> bool:
+    cot = (item.get("cotutelle") or "").strip()
+    if cot:
+        return True
+    # Fallback: detect in description/text fields.
+    hay = " ".join([
+        str(item.get("cotutelle") or ""),
+        str(item.get("description_fr") or ""),
+        str(item.get("description_en") or ""),
+        str(item.get("intitule_fr") or ""),
+        str(item.get("intitule_en") or ""),
+    ]).lower()
+    markers = ["cotutelle", "co-tutelle", "joint supervision", "jointly supervised", "double degree", "thèse en cotutelle"]
+    return any(m in hay for m in markers)
 
 
 def load_state() -> dict:
     if STATE_FILE.exists():
         return json.loads(STATE_FILE.read_text(encoding="utf-8"))
-    return {"seen_phd_ids": [], "initialized": False}
+    return {"seen_phd_ids": [], "initialized": False, "notified_undefined_ids": []}
 
 
 def save_state(state: dict) -> None:
@@ -79,6 +98,7 @@ def save_state(state: dict) -> None:
 def format_item(item: dict) -> str:
     names = student_names(item)
     student_str = ", ".join(names) if names else "NOT DEFINED"
+    has_student = "Yes" if names else "No"
     title = item.get("intitule_en") or item.get("intitule_fr") or "(no title)"
     status = item.get("statut_label") or item.get("statut") or "?"
     url = f"https://l3s.tn/internships/{item.get('id')}"
@@ -89,41 +109,65 @@ def format_item(item: dict) -> str:
         if n:
             supervisors.append(n)
     sup_str = ", ".join(supervisors) if supervisors else "N/A"
+    cot = "Yes" if is_cotutelle(item) else "No"
+    cot_detail = (item.get("cotutelle") or "").strip()
+    cot_line = f"  Cotutelle: {cot}" + (f" ({cot_detail})" if cot_detail else "")
     return (
         f"- {title}\n"
         f"  Status: {status}\n"
+        f"  PhD student defined: {has_student}\n"
         f"  PhD student: {student_str}\n"
+        f"{cot_line}\n"
         f"  Supervisors: {sup_str}\n"
         f"  URL: {url}\n"
         f"  ID: {item.get('id')}"
     )
 
 
-def build_email(new_items: list[dict], undefined_items: list[dict]) -> tuple[str, str]:
+def build_report(phds: list[dict], new_items: list[dict], undefined_items: list[dict]) -> tuple[str, str]:
     lines = [
-        "L3S PhD notifier found matching updates.",
+        "L3S PhD notifier report",
         f"Checked: {PAGE_URL}",
+        f"API: {API_URL}",
         f"Time: {datetime.now().astimezone().isoformat(timespec='seconds')}",
         "",
+        f"Available PhDs found: {len(phds)}",
+        f"New available PhDs since last check: {len(new_items)}",
+        "",
     ]
+
     if new_items:
-        lines.append(f"New PhD(s) added ({len(new_items)}):")
+        lines.append(f"NEW available PhD(s) ({len(new_items)}):")
         for item in new_items:
             lines.append(format_item(item))
             lines.append("")
+    else:
+        lines.append("No new available PhDs added since last check.")
+        lines.append("")
+
+    lines.append("All currently available PhD(s):")
+    if phds:
+        for item in phds:
+            lines.append(format_item(item))
+            lines.append("")
+    else:
+        lines.append("- None")
+        lines.append("")
+
     if undefined_items:
-        lines.append(f"PhD(s) with student not defined ({len(undefined_items)}):")
+        lines.append(f"Available PhD(s) with student NOT defined ({len(undefined_items)}):")
         for item in undefined_items:
             lines.append(format_item(item))
             lines.append("")
+
     body = "\n".join(lines).rstrip() + "\n"
 
-    parts = []
     if new_items:
-        parts.append(f"{len(new_items)} new")
-    if undefined_items:
-        parts.append(f"{len(undefined_items)} without student")
-    subject = f"L3S PhD update: {', '.join(parts)}"
+        subject = f"L3S PhD update: {len(new_items)} new available PhD(s)"
+    elif undefined_items:
+        subject = f"L3S PhD update: {len(undefined_items)} available PhD(s) without student"
+    else:
+        subject = "L3S PhD update: no new available PhDs"
     return subject, body
 
 
@@ -158,10 +202,11 @@ def send_email(subject: str, body: str) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Notify about new/undefined L3S PhD internships.")
-    parser.add_argument("--dry-run", action="store_true", help="Check and print matches, do not send email or update state.")
-    parser.add_argument("--init-state", action="store_true", help="Seed state with current PhD IDs and exit.")
+    parser = argparse.ArgumentParser(description="Notify about new available L3S PhD internships.")
+    parser.add_argument("--dry-run", action="store_true", help="Check and print report, do not send email or update state.")
+    parser.add_argument("--init-state", action="store_true", help="Seed state with current available PhD IDs and exit.")
     parser.add_argument("--force-notify", action="store_true", help="Send email even if no new/undefined PhDs found (for testing).")
+    parser.add_argument("--include-non-available", action="store_true", help="Also consider non-available PhDs (debug).")
     args = parser.parse_args()
 
     load_dotenv(BASE_DIR / ".env")
@@ -173,11 +218,12 @@ def main() -> int:
         log(f"ERROR fetching stages: {e}")
         return 2
 
-    phds = [x for x in data if is_phd(x)]
+    phds_all = [x for x in data if is_phd(x)]
+    phds = phds_all if args.include_non_available else [x for x in phds_all if is_available(x)]
+
     state = load_state()
     seen = set(state.get("seen_phd_ids", []))
     initialized = bool(state.get("initialized"))
-
     current_ids = [p.get("id") for p in phds if p.get("id") is not None]
 
     if args.init_state:
@@ -185,70 +231,63 @@ def main() -> int:
         state["initialized"] = True
         state["last_checked"] = datetime.now(timezone.utc).isoformat()
         save_state(state)
-        log(f"Initialized state with {len(state['seen_phd_ids'])} PhD IDs.")
+        log(f"Initialized state with {len(state['seen_phd_ids'])} available PhD IDs.")
         return 0
 
     new_items = [p for p in phds if p.get("id") not in seen]
     undefined_items = [p for p in phds if not phd_student_defined(p)]
 
-    # Avoid flooding on first run: seed state, report only undefined if desired? We'll seed and skip new-items flood.
     if not initialized:
         state["seen_phd_ids"] = sorted(set(current_ids))
         state["initialized"] = True
         state["last_checked"] = datetime.now(timezone.utc).isoformat()
         if args.dry_run:
-            log(f"First run (dry-run): would initialize with {len(current_ids)} PhD IDs. Undefined now: {len(undefined_items)}")
-            for item in undefined_items:
-                log("UNDEFINED: " + (item.get("intitule_en") or str(item.get("id"))))
+            log(f"First run (dry-run): would initialize with {len(current_ids)} available PhD IDs.")
+            subject, body = build_report(phds, [], undefined_items)
+            print("SUBJECT:", subject)
+            print(body)
             return 0
         save_state(state)
-        log(f"First run: initialized state with {len(current_ids)} PhD IDs; no new-item notifications sent.")
-        if undefined_items:
-            subject, body = build_email([], undefined_items)
-            try:
-                send_email(subject, body)
-                log(f"Sent notification for {len(undefined_items)} PhD(s) with undefined student.")
-            except Exception as e:
-                log(f"ERROR sending email: {e}")
-                return 3
-        else:
-            log("No PhDs with undefined student.")
+        log(f"First run: initialized state with {len(current_ids)} available PhD IDs; no new-item notifications sent.")
+        subject, body = build_report(phds, [], undefined_items)
+        try:
+            send_email(subject, body)
+            log("Sent initial status email.")
+        except Exception as e:
+            log(f"ERROR sending email: {e}")
+            return 3
         return 0
 
-    # After initialization, notify for newly added PhDs and for currently undefined-student PhDs.
-    # To avoid repeating undefined alerts every day, track notified undefined IDs.
     notified_undefined = set(state.get("notified_undefined_ids", []))
     undefined_to_notify = [p for p in undefined_items if p.get("id") not in notified_undefined]
-
     notify_new = new_items
     notify_undefined = undefined_to_notify
 
+    subject, body = build_report(phds, notify_new, undefined_items)
+
     if args.dry_run:
-        log(f"Dry run: {len(phds)} PhDs total, {len(notify_new)} new, {len(notify_undefined)} undefined-to-notify.")
-        for item in notify_new:
-            log("NEW: " + (item.get("intitule_en") or str(item.get("id"))))
-        for item in notify_undefined:
-            log("UNDEFINED: " + (item.get("intitule_en") or str(item.get("id"))))
+        log(f"Dry run: {len(phds)} available PhDs total, {len(notify_new)} new, {len(notify_undefined)} undefined-to-notify.")
+        print("SUBJECT:", subject)
+        print(body)
         return 0
 
-    if notify_new or notify_undefined or args.force_notify:
-        subject, body = build_email(notify_new, notify_undefined)
-        if args.force_notify and not notify_new and not notify_undefined:
-            subject, body = "L3S PhD notifier test", "Test notification: no new/undefined PhDs detected.\n" + f"Checked: {PAGE_URL}\n"
+    should_send = bool(notify_new or notify_undefined or args.force_notify)
+    if should_send:
         try:
             send_email(subject, body)
-            log(f"Email sent. new={len(notify_new)} undefined={len(notify_undefined)}")
+            log(f"Email sent. new={len(notify_new)} undefined_new={len(notify_undefined)}")
         except Exception as e:
             log(f"ERROR sending email: {e}")
             return 3
     else:
-        log(f"No notifications. PhDs={len(phds)} new=0 undefined_new=0")
+        log(f"No notifications. available_phds={len(phds)} new=0 undefined_new=0")
 
-    # Update state
     state["seen_phd_ids"] = sorted(set(current_ids) | seen)
-    # Keep undefined notifications for IDs still undefined; if they become defined later, drop them so re-undefined triggers again.
     still_undefined_ids = {p.get("id") for p in undefined_items if p.get("id") is not None}
-    state["notified_undefined_ids"] = sorted((notified_undefined | {p.get("id") for p in notify_undefined}) & still_undefined_ids | ({p.get("id") for p in notify_undefined} & still_undefined_ids))
+    state["notified_undefined_ids"] = sorted(
+        ((notified_undefined | {p.get("id") for p in notify_undefined}) & still_undefined_ids)
+        | ({p.get("id") for p in notify_undefined} & still_undefined_ids)
+    )
     state["last_checked"] = datetime.now(timezone.utc).isoformat()
     state["initialized"] = True
     save_state(state)
