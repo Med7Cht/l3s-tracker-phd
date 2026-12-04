@@ -6,37 +6,55 @@ Checks [L3S internships](https://l3s.tn/internships) daily and emails you when:
 
 It uses the public API: `https://l3s.tn/api/stages`.
 
-## Setup
+## How it works
 
-1. **Python**: Python 3.10+ installed (you already have Python).
-2. **Configure email**:
-   ```powershell
-   Copy-Item .env.example .env
-   notepad .env
-   ```
-   Fill SMTP settings. For Gmail, use an [App Password](https://support.google.com/accounts/answer/185833) (not your normal password).
-3. **Install dependencies**: none (stdlib only).
-4. **Initialize state** (prevents first-run flood of "new" alerts):
-   ```powershell
-   python .\check_l3s_phds.py --init-state
-   ```
-5. **Test**:
-   ```powershell
-   python .\check_l3s_phds.py --dry-run
-   python .\check_l3s_phds.py --force-notify
-   ```
+- `check_l3s_phds.py` fetches all stages, keeps PhDs (`niveau == "phd"`), and compares against `state/state.json`.
+- Notification triggers:
+  - a PhD ID not seen before (new PhD added)
+  - a PhD with no `etudiants` entry (student not defined)
+- "Student not defined" alerts are sent once per PhD until it becomes defined; if it becomes undefined again later, it alerts again.
 
-## Run daily (Windows Task Scheduler, randomized 12:00-15:00)
+## GitHub Actions (recommended)
 
-Use the included script. It schedules a daily run at **12:00** with a **random delay up to 180 minutes**, so the actual check happens at a random time between 12:00 and 15:00.
+This repo includes `.github/workflows/notify.yml`.
+
+- Runs daily at **11:00 UTC** (12:00 Tunisia time, UTC+1).
+- Applies a **random delay of 0-180 minutes** before checking, so the actual request lands randomly between **12:00 and 15:00** (Tunisia time).
+- Uses Actions cache to persist `state/` between runs.
+
+### Required repository secrets
+
+Add these in GitHub: `Settings -> Secrets and variables -> Actions -> New repository secret`
+
+- `SMTP_HOST` (e.g. `smtp.gmail.com`)
+- `SMTP_PORT` (e.g. `587`)
+- `SMTP_USER`
+- `SMTP_PASSWORD` (Gmail App Password recommended)
+- `SMTP_STARTTLS` (`true`)
+- `NOTIFY_TO` (recipient email, comma-separated supported)
+- `NOTIFY_FROM` (optional, defaults to `SMTP_USER`)
+- `SUBJECT_PREFIX` (optional, e.g. `[L3S PhD Notifier]`)
+
+### First run
+
+After pushing and adding secrets:
+1. Run the workflow manually once (`Actions -> L3S PhD notifier -> Run workflow`) to create the initial state.
+2. After that it runs automatically on schedule.
+
+## Local run / Windows Task Scheduler
+
+You can also run it locally.
 
 ```powershell
-.\install_schedule.ps1
+Copy-Item .env.example .env
+notepad .env
+python .\check_l3s_phds.py --init-state
+python .\check_l3s_phds.py --dry-run
 ```
 
-Optional custom window:
+Install a local daily randomized task (12:00 + random delay up to 180 min):
 ```powershell
-.\install_schedule.ps1 -TaskName "L3S PhD Notifier" -StartTime "12:00" -RandomWindowMinutes 180
+.\install_schedule.ps1
 ```
 
 Remove:
@@ -47,14 +65,14 @@ Remove:
 ## Files
 
 - `check_l3s_phds.py` - main checker/notifier
-- `install_schedule.ps1` - installs daily randomized Task Scheduler job
-- `uninstall_schedule.ps1` - removes the scheduled task
-- `.env` - your secrets/config (create from `.env.example`, not committed)
-- `state/state.json` - seen PhD IDs and notified undefined IDs
-- `state/notifier.log` - run log
+- `.github/workflows/notify.yml` - GitHub Actions scheduled notifier (randomized window)
+- `.github/workflows/ci.yml` - syntax/dry-run CI
+- `install_schedule.ps1` / `uninstall_schedule.ps1` - local Windows Task Scheduler setup
+- `.env.example` - config template
+- `state/state.json` - seen/notified state (local/cache)
 
-## Notes
+## Manual test
 
-- "PhD student not defined" means the PhD entry has no student in `etudiants`.
-- Undefined-student notifications are sent once per PhD until it becomes defined; if it becomes undefined again later, it will notify again.
-- Use `--dry-run` to inspect without sending/updating state.
+```powershell
+python .\check_l3s_phds.py --force-notify
+```

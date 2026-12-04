@@ -1,0 +1,47 @@
+name: L3S PhD notifier
+
+on:
+  schedule:
+    # 11:00 UTC = 12:00 in Tunisia (CET, UTC+1). Workflow starts then and sleeps randomly.
+    - cron: "0 11 * * *"
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Random delay (0-180 min) to spread checks between 12:00-15:00 Tunisia time
+        shell: bash
+        env:
+          MAX_DELAY_MINUTES: "180"
+        run: |
+          seconds=$((RANDOM % (MAX_DELAY_MINUTES * 60)))
+          echo "Sleeping ${seconds}s (~$((seconds/60)) min) before check..."
+          sleep "$seconds"
+
+      - name: Restore notifier state
+        uses: actions/cache@v4
+        with:
+          path: state
+          key: l3s-phd-notifier-state-${{ github.run_id }}
+          restore-keys: |
+            l3s-phd-notifier-state-
+
+      - name: Run notifier
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_STARTTLS: ${{ secrets.SMTP_STARTTLS }}
+          NOTIFY_TO: ${{ secrets.NOTIFY_TO }}
+          NOTIFY_FROM: ${{ secrets.NOTIFY_FROM }}
+          SUBJECT_PREFIX: ${{ secrets.SUBJECT_PREFIX }}
+        run: python check_l3s_phds.py
