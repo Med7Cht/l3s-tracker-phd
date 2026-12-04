@@ -45,16 +45,9 @@ jobs:
       - name: Run notifier
         env:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-          RESEND_FROM: ${{ secrets.RESEND_FROM }}
-          EMAIL_TO: ${{ secrets.EMAIL_TO }}
-          NOTIFY_TO: ${{ secrets.NOTIFY_TO }}
-          NOTIFY_FROM: ${{ secrets.NOTIFY_FROM }}
-          SMTP_HOST: ${{ secrets.SMTP_HOST }}
-          SMTP_PORT: ${{ secrets.SMTP_PORT }}
-          SMTP_USER: ${{ secrets.SMTP_USER }}
-          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
-          SMTP_STARTTLS: ${{ secrets.SMTP_STARTTLS }}
-          SUBJECT_PREFIX: ${{ secrets.SUBJECT_PREFIX }}
+          RESEND_FROM: "L3S PhD Notifier <onboarding@resend.dev>"
+          EMAIL_TO: mohamed.chtourouuu@gmail.com
+          SUBJECT_PREFIX: "[L3S PhD Notifier]"
         shell: bash
         run: |
           if [ "${{ github.event_name }}" = "schedule" ]; then
