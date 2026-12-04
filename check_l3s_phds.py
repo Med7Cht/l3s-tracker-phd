@@ -238,6 +238,7 @@ def main() -> int:
     parser.add_argument("--init-state", action="store_true", help="Seed state with current available PhD IDs and exit.")
     parser.add_argument("--force-notify", action="store_true", help="Send email even if no new/undefined PhDs found (for testing).")
     parser.add_argument("--include-non-available", action="store_true", help="Also consider non-available PhDs (debug).")
+    parser.add_argument("--preview-example", action="store_true", help="Send a sample 'new available PhD' email using a real PhD entry as example.")
     args = parser.parse_args()
 
     load_dotenv(BASE_DIR / ".env")
@@ -248,6 +249,27 @@ def main() -> int:
     except Exception as e:
         log(f"ERROR fetching stages: {e}")
         return 2
+
+    if args.preview_example:
+        phds_all = [x for x in data if is_phd(x)]
+        if not phds_all:
+            log("No PhD entries found to use as example.")
+            return 2
+        example = dict(phds_all[0])
+        example["statut"] = "available"
+        example["statut_label"] = "Available"
+        subject, body = build_report([example], [example], [] if phd_student_defined(example) else [example])
+        if args.dry_run:
+            print("SUBJECT:", subject)
+            print(body)
+            return 0
+        try:
+            send_email(subject, body)
+            log("Sent preview example email.")
+        except Exception as e:
+            log(f"ERROR sending email: {e}")
+            return 3
+        return 0
 
     phds_all = [x for x in data if is_phd(x)]
     phds = phds_all if args.include_non_available else [x for x in phds_all if is_available(x)]
