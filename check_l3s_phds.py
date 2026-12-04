@@ -5,6 +5,7 @@ import os
 import smtplib
 import ssl
 import sys
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from email.message import EmailMessage
@@ -194,11 +195,15 @@ def send_email(subject: str, body: str) -> None:
         req = urllib.request.Request(
             "https://api.resend.com/emails",
             data=payload,
-            headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
+            headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json", "User-Agent": "l3s-phd-notifier/1.0"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=30) as r:
-            resp = r.read().decode("utf-8", "ignore")
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                resp = r.read().decode("utf-8", "ignore")
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "ignore")
+            raise RuntimeError(f"Resend HTTP {e.code}: {detail[:500]}") from e
         log(f"Resend response: {resp[:200]}")
         return
 
@@ -267,21 +272,20 @@ def main() -> int:
         state["seen_phd_ids"] = sorted(set(current_ids))
         state["initialized"] = True
         state["last_checked"] = datetime.now(timezone.utc).isoformat()
+        subject, body = build_report(phds, [], undefined_items)
         if args.dry_run:
             log(f"First run (dry-run): would initialize with {len(current_ids)} available PhD IDs.")
-            subject, body = build_report(phds, [], undefined_items)
             print("SUBJECT:", subject)
             print(body)
             return 0
-        save_state(state)
-        log(f"First run: initialized state with {len(current_ids)} available PhD IDs; no new-item notifications sent.")
-        subject, body = build_report(phds, [], undefined_items)
         try:
             send_email(subject, body)
             log("Sent initial status email.")
         except Exception as e:
             log(f"ERROR sending email: {e}")
             return 3
+        save_state(state)
+        log(f"First run: initialized state with {len(current_ids)} available PhD IDs.")
         return 0
 
     notified_undefined = set(state.get("notified_undefined_ids", []))
