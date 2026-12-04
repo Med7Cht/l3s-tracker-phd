@@ -96,36 +96,93 @@ def save_state(state: dict) -> None:
     STATE_FILE.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def format_item(item: dict) -> str:
+def item_summary(item: dict) -> dict:
     names = student_names(item)
-    student_str = ", ".join(names) if names else "NOT DEFINED"
-    has_student = "Yes" if names else "No"
-    title = item.get("intitule_en") or item.get("intitule_fr") or "(no title)"
-    status = item.get("statut_label") or item.get("statut") or "?"
-    url = f"https://l3s.tn/internships/{item.get('id')}"
     supervisors = []
     for e in (item.get("encadrants") or []) + (item.get("co_encadrants") or []):
         u = e.get("user") or {}
         n = f"{u.get('first_name','') or ''} {u.get('last_name','') or ''}".strip()
         if n:
             supervisors.append(n)
-    sup_str = ", ".join(supervisors) if supervisors else "N/A"
-    cot = "Yes" if is_cotutelle(item) else "No"
     cot_detail = (item.get("cotutelle") or "").strip()
-    cot_line = f"  Cotutelle: {cot}" + (f" ({cot_detail})" if cot_detail else "")
+    return {
+        "id": item.get("id"),
+        "title": item.get("intitule_en") or item.get("intitule_fr") or "(no title)",
+        "status": item.get("statut_label") or item.get("statut") or "?",
+        "student_defined": "Yes" if names else "No",
+        "student": ", ".join(names) if names else "NOT DEFINED",
+        "cotutelle": "Yes" if is_cotutelle(item) else "No",
+        "cotutelle_detail": cot_detail,
+        "supervisors": ", ".join(supervisors) if supervisors else "N/A",
+        "url": f"https://l3s.tn/internships/{item.get('id')}",
+    }
+
+
+def format_item(item: dict) -> str:
+    s = item_summary(item)
+    cot = s["cotutelle"] + (f" ({s['cotutelle_detail']})" if s["cotutelle_detail"] else "")
     return (
-        f"- {title}\n"
-        f"  Status: {status}\n"
-        f"  PhD student defined: {has_student}\n"
-        f"  PhD student: {student_str}\n"
-        f"{cot_line}\n"
-        f"  Supervisors: {sup_str}\n"
-        f"  URL: {url}\n"
-        f"  ID: {item.get('id')}"
+        f"- {s['title']}\n"
+        f"  Status: {s['status']}\n"
+        f"  PhD student defined: {s['student_defined']}\n"
+        f"  PhD student: {s['student']}\n"
+        f"  Cotutelle: {cot}\n"
+        f"  Supervisors: {s['supervisors']}\n"
+        f"  URL: {s['url']}\n"
+        f"  ID: {s['id']}"
     )
 
 
-def build_report(phds: list[dict], new_items: list[dict], undefined_items: list[dict]) -> tuple[str, str]:
+def _esc(v: object) -> str:
+    return (
+        str(v)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
+
+
+def render_table_html(items: list[dict]) -> str:
+    headers = ["Status", "New", "PhD title", "Student defined", "Student", "Cotutelle", "Supervisors", "Link"]
+    th = "".join(f'<th style="padding:10px 8px;border:1px solid #d0d7de;background:#f6f8fa;text-align:left;font-size:13px;">{_esc(h)}</th>' for h in headers)
+    rows = []
+    for item in items:
+        s = item_summary(item)
+        cot = s["cotutelle"] + (f" ({s['cotutelle_detail']})" if s["cotutelle_detail"] else "")
+        new_flag = "YES" if item.get("_is_new") else "No"
+        status_color = "#1a7f37" if str(s["status"]).lower() == "available" else "#57606a"
+        student_color = "#b42318" if s["student_defined"] == "No" else "#1a7f37"
+        new_style = "color:#b42318;font-weight:700;" if item.get("_is_new") else "color:#57606a;"
+        link = f'<a href="{_esc(s["url"])}" style="color:#0969da;text-decoration:none;">Open</a>'
+        cells = [
+            f'<span style="color:{status_color};font-weight:600;">{_esc(s["status"])}</span>',
+            f'<span style="{new_style}">{_esc(new_flag)}</span>',
+            f'<div style="font-weight:600;color:#24292f;">{_esc(s["title"])}</div><div style="color:#57606a;font-size:12px;">ID: {_esc(s["id"])}</div>',
+            f'<span style="color:{student_color};font-weight:600;">{_esc(s["student_defined"])}</span>',
+            _esc(s["student"]),
+            _esc(cot),
+            _esc(s["supervisors"]),
+            link,
+        ]
+        tds = "".join(f'<td style="padding:9px 8px;border:1px solid #d0d7de;vertical-align:top;font-size:13px;line-height:1.4;">{c}</td>' for c in cells)
+        rows.append(f"<tr>{tds}</tr>")
+    if not rows:
+        rows.append(f'<tr><td colspan="{len(headers)}" style="padding:12px;border:1px solid #d0d7de;color:#57606a;">No available PhDs found.</td></tr>')
+    return (
+        '<table style="border-collapse:collapse;width:100%;font-family:Segoe UI,Arial,sans-serif;">'
+        f"<thead><tr>{th}</tr></thead><tbody>{''.join(rows)}</tbody></table>"
+    )
+
+
+def build_report(phds: list[dict], new_items: list[dict], undefined_items: list[dict]) -> tuple[str, str, str]:
+    new_ids = {p.get("id") for p in new_items}
+    display_items = []
+    for p in phds:
+        item = dict(p)
+        item["_is_new"] = p.get("id") in new_ids
+        display_items.append(item)
+
     lines = [
         "L3S PhD notifier report",
         f"Checked: {PAGE_URL}",
@@ -136,7 +193,6 @@ def build_report(phds: list[dict], new_items: list[dict], undefined_items: list[
         f"New available PhDs since last check: {len(new_items)}",
         "",
     ]
-
     if new_items:
         lines.append(f"NEW available PhD(s) ({len(new_items)}):")
         for item in new_items:
@@ -163,16 +219,36 @@ def build_report(phds: list[dict], new_items: list[dict], undefined_items: list[
 
     body = "\n".join(lines).rstrip() + "\n"
 
+    summary_color = "#b42318" if new_items else "#1a7f37"
+    summary_text = f"{len(new_items)} new available PhD(s)" if new_items else "No new available PhDs"
+    html = f"""
+<div style="font-family:Segoe UI,Arial,sans-serif;color:#24292f;line-height:1.45;">
+  <h2 style="margin:0 0 8px 0;">L3S PhD notifier report</h2>
+  <p style="margin:0 0 14px 0;color:#57606a;">
+    Checked: <a href="{_esc(PAGE_URL)}">{_esc(PAGE_URL)}</a><br/>
+    Time: {_esc(datetime.now().astimezone().isoformat(timespec='seconds'))}
+  </p>
+  <div style="margin:0 0 14px 0;padding:12px 14px;border:1px solid #d0d7de;border-radius:8px;background:#f6f8fa;">
+    <div style="font-size:16px;font-weight:700;color:{summary_color};">{_esc(summary_text)}</div>
+    <div style="margin-top:6px;color:#57606a;">Available PhDs found: <strong>{len(phds)}</strong> &nbsp;|&nbsp; New since last check: <strong>{len(new_items)}</strong> &nbsp;|&nbsp; Without student: <strong>{len(undefined_items)}</strong></div>
+  </div>
+  {render_table_html(display_items)}
+  <p style="margin:14px 0 0 0;color:#57606a;font-size:12px;">
+    Legend: <strong>Student defined</strong> = has a student in the L3S entry. <strong>Cotutelle</strong> = cotutelle/joint supervision detected.
+  </p>
+</div>
+""".strip()
+
     if new_items:
         subject = f"L3S PhD update: {len(new_items)} new available PhD(s)"
     elif undefined_items:
         subject = f"L3S PhD update: {len(undefined_items)} available PhD(s) without student"
     else:
         subject = "L3S PhD update: no new available PhDs"
-    return subject, body
+    return subject, body, html
 
 
-def send_email(subject: str, body: str) -> None:
+def send_email(subject: str, body: str, html: str | None = None) -> None:
     resend_key = os.environ.get("RESEND_API_KEY", "").strip()
     to_raw = (os.environ.get("NOTIFY_TO", "") or os.environ.get("EMAIL_TO", "")).strip()
     from_addr = (os.environ.get("NOTIFY_FROM", "") or os.environ.get("RESEND_FROM", "") or os.environ.get("SMTP_USER", "")).strip()
@@ -186,12 +262,15 @@ def send_email(subject: str, body: str) -> None:
         # Resend API (same setup style as nouvelair-flight-notifier)
         if not from_addr:
             from_addr = "L3S PhD Notifier <onboarding@resend.dev>"
-        payload = json.dumps({
+        payload_obj = {
             "from": from_addr,
             "to": recipients,
             "subject": full_subject,
             "text": body,
-        }).encode("utf-8")
+        }
+        if html:
+            payload_obj["html"] = html
+        payload = json.dumps(payload_obj).encode("utf-8")
         req = urllib.request.Request(
             "https://api.resend.com/emails",
             data=payload,
@@ -221,6 +300,8 @@ def send_email(subject: str, body: str) -> None:
     msg["From"] = from_addr or user
     msg["To"] = ", ".join(recipients)
     msg.set_content(body)
+    if html:
+        msg.add_alternative(html, subtype="html")
 
     context = ssl.create_default_context()
     with smtplib.SMTP(host, port, timeout=30) as smtp:
@@ -258,13 +339,13 @@ def main() -> int:
         example = dict(phds_all[0])
         example["statut"] = "available"
         example["statut_label"] = "Available"
-        subject, body = build_report([example], [example], [] if phd_student_defined(example) else [example])
+        subject, body, html = build_report([example], [example], [] if phd_student_defined(example) else [example])
         if args.dry_run:
             print("SUBJECT:", subject)
             print(body)
             return 0
         try:
-            send_email(subject, body)
+            send_email(subject, body, html)
             log("Sent preview example email.")
         except Exception as e:
             log(f"ERROR sending email: {e}")
@@ -294,14 +375,14 @@ def main() -> int:
         state["seen_phd_ids"] = sorted(set(current_ids))
         state["initialized"] = True
         state["last_checked"] = datetime.now(timezone.utc).isoformat()
-        subject, body = build_report(phds, [], undefined_items)
+        subject, body, html = build_report(phds, [], undefined_items)
         if args.dry_run:
             log(f"First run (dry-run): would initialize with {len(current_ids)} available PhD IDs.")
             print("SUBJECT:", subject)
             print(body)
             return 0
         try:
-            send_email(subject, body)
+            send_email(subject, body, html)
             log("Sent initial status email.")
         except Exception as e:
             log(f"ERROR sending email: {e}")
@@ -315,7 +396,7 @@ def main() -> int:
     notify_new = new_items
     notify_undefined = undefined_to_notify
 
-    subject, body = build_report(phds, notify_new, undefined_items)
+    subject, body, html = build_report(phds, notify_new, undefined_items)
 
     if args.dry_run:
         log(f"Dry run: {len(phds)} available PhDs total, {len(notify_new)} new, {len(notify_undefined)} undefined-to-notify.")
@@ -326,7 +407,7 @@ def main() -> int:
     should_send = bool(notify_new or notify_undefined or args.force_notify)
     if should_send:
         try:
-            send_email(subject, body)
+            send_email(subject, body, html)
             log(f"Email sent. new={len(notify_new)} undefined_new={len(notify_undefined)}")
         except Exception as e:
             log(f"ERROR sending email: {e}")
