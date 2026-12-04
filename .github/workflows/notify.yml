@@ -5,6 +5,8 @@ on:
     # 11:00 UTC = 12:00 in Tunisia (CET, UTC+1). Workflow starts then and sleeps randomly.
     - cron: "0 11 * * *"
   workflow_dispatch:
+  push:
+    branches: [main, master]
 
 jobs:
   check:
@@ -18,6 +20,7 @@ jobs:
           python-version: "3.12"
 
       - name: Random delay (0-180 min) to spread checks between 12:00-15:00 Tunisia time
+        if: github.event_name == 'schedule'
         shell: bash
         env:
           MAX_DELAY_MINUTES: "180"
@@ -44,4 +47,10 @@ jobs:
           NOTIFY_TO: ${{ secrets.NOTIFY_TO }}
           NOTIFY_FROM: ${{ secrets.NOTIFY_FROM }}
           SUBJECT_PREFIX: ${{ secrets.SUBJECT_PREFIX }}
-        run: python check_l3s_phds.py
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            python check_l3s_phds.py
+          else
+            python check_l3s_phds.py --force-notify
+          fi
